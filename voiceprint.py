@@ -96,7 +96,10 @@ class Voiceprint:
         if means[1] is None or means[0] is None:
             p = means[1] if means[0] is None else means[0]
         else:
-            p = (1 - LIVE_WEIGHT) * means[0] + LIVE_WEIGHT * means[1]
+            # Live pieces earn their full weight from 10 pieces (~30 s of clear speech) up: a quiet
+            # recording with only a few usable seconds shouldn't outweigh good clean ones.
+            w = LIVE_WEIGHT * min(1.0, len(groups[1]) / 10)
+            p = (1 - w) * means[0] + w * means[1]
         self.print = p / np.linalg.norm(p)
         os.makedirs(os.path.dirname(PRINT_PATH), exist_ok=True)
         np.save(PRINT_PATH, self.print)
@@ -187,6 +190,11 @@ def _build(vp: "Voiceprint") -> None:
     n = vp.enroll([_load(p) for p in clean], [_load(p) for p in live])
     print(f"Voiceprint saved: {n} pieces of your voice ({len(clean)} clean recordings,"
           f" {len(live)} live ones). Restart Lyra to use it.")
+    live_pieces = sum(len(_pieces(_load(p))) for p in live)
+    if live and live_pieces < 10:
+        print(f"Only {live_pieces * 3} s of clear speech in the live recordings (want 30 s or more)."
+              " Talk a little louder or closer, or turn up the mic (System Settings > Sound > Input),"
+              " and run enroll --live again.")
 
 
 def _add_ignored(vp: "Voiceprint") -> None:
