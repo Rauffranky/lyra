@@ -126,7 +126,8 @@ on your Mac only.
 ### Hearing right
 
 - The mic threshold comes from your room at start-up. A fixed one missed 44% of quiet speech.
-- Whisper is told the name "Lyra" and what she just said, so short answers are heard in context.
+- Whisper is told the name "Lyra", a few Pakistani words (mehndi, shaadi, dholki), and what she just
+  said, so short answers are heard in context.
 - Clips Whisper rates as probably not speech (typing, coughs) are dropped.
 - If she can't make sense of something, she asks "Sorry, what was that?" instead of guessing.
 
@@ -160,12 +161,18 @@ user's score.
   Urdu as Hindi, so that is counted as Urdu, and the text always comes out in Urdu script. When a
   sentence is too close to call, she stays in the language you were already using.
 - **Replying.** The brain gets Urdu-specific style rules:
+  - talk like a friend on a phone call, not like a book: react with feeling first, under 20 words,
+    openers that change every time ("ارے واہ!", "ہائے، سچ میں؟", "اوہو،"), spoken words
+    ("بڑا مزہ آیا", "بتائیں نا") instead of written ones, and Pakistani life (mehndi, chai, cricket)
   - always Urdu script, never Roman Urdu (the English voice can't say it)
   - feminine forms for herself ("میں سن رہی ہوں")
   - "aap", everyday words, no Hindi-only words, and English loanwords kept as Pakistanis use them
   - after English, a note tells her to answer in English, even if your memory says you like Urdu
 - **Speaking.** Kokoro's Hindi voices read the Urdu script directly through espeak-ng's Urdu
-  pronunciation, since spoken Urdu and Hindi sound the same. It takes about 0.2 s a sentence. When
+  pronunciation, since spoken Urdu and Hindi sound the same. espeak says some everyday words wrongly
+  ("نہیں" as "na-heen", "ہوں" with a hard n), so 38 of the most common ones use the Hindi
+  pronunciation the voices were trained on (`URDU_SAYS`). Whisper heard "نہین میں ٹیک ہون" before
+  that fix and "نہیں میں ٹھیک ہوں" after. It takes about 0.2 s a sentence. When
   its speech was transcribed back by Whisper, 25 of 26 words were correct. Each clause is routed by
   its script: Urdu to the Urdu voice, everything else to the main voice.
 - **Limits.** The Urdu voice is a different voice from the English one, because Chatterbox has no
@@ -195,7 +202,8 @@ Taught knowledge works like this:
 
 ### Brain
 
-Groq's free plan allows 8,000 tokens a minute per model. When a fast chat uses that up, Lyra
+Groq's free plan allows 8,000 tokens a minute per model, and Qwen only 100 replies a day. When
+Groq says to wait, that model is skipped until the wait is over (no wasted round trip each turn). When a fast chat uses that up, Lyra
 switches to Groq's GPT-OSS 20B, and then to the local llama3.2:3b. In an 18-reply burst: 8 Qwen,
 7 GPT-OSS, 3 local, with the worst first word at 1.4 s. Each turn prints which brain answered.
 Only the last 10 lines of the chat are sent; older context comes from her memory recap.

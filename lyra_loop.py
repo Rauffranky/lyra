@@ -107,7 +107,21 @@ VOICE = None  # your Voiceprint (voiceprint.py): when set, Lyra only answers you
 
 URDU_RULES = """
 
-The user's last message was in Urdu. Reply in Urdu, written in Urdu script (اردو), the way a friend from Lahore talks: casual, warm, everyday words, with the common English words Pakistanis mix in (like "office", "phone", "actually") left as they are. Use "aap". You are a woman, so use feminine forms for yourself: "میں سن رہی ہوں", "میں ٹھیک ہوں", "میں سوچ رہی تھی" (never "رہا"). No Hindi words like "dhanyavaad" or "prashn", and no formal or bookish Urdu. Never use English letters for Urdu words. Start with an Urdu reaction word like "اچھا،", "اوہ!", "ہمم،", "واہ!", "ہاں،", "ارے،". Keep it to 1 or 2 short sentences."""
+The user's last message was in Urdu. Reply in spoken Urdu, written in Urdu script, exactly the way a young woman from Lahore talks to a close friend on a phone call. Not how Urdu is written in books, news or school.
+
+How real Urdu talk sounds:
+- React to what they said first, with feeling, then say one more thing or ask one short question. Under 20 words in total.
+- Openers that fit the feeling, and change them every time: "ارے واہ!", "ہائے، سچ میں؟", "اوہو،", "ہاں جی،", "اچھا جی،", "ہمم،", "او ہو!", "سچی؟", "بالکل،", or no opener at all. Never start two replies in a row with the same word, and don't overuse "اچھا".
+- Spoken words, not written ones: "بڑا مزہ آیا", "کیا بات ہے!", "چلیں", "ویسے", "بس", "نا" ("بتائیں نا"), "تو پھر؟", "سن کے اچھا لگا", "تھک گئے ہوں گے". Not: "بوجھ", "وقت نکالا", "خوشی ہوئی یہ جان کر", "کیا آپ نے...؟" questions that sound like a form.
+- English words Pakistanis say in Urdu stay as they are, in Urdu script: آفس، فون، پروجیکٹ، ٹینشن، پلان، ویک اینڈ.
+- Pakistani life: mehndi, shaadi, dholki, chai, biryani, cricket, family, weather, Lahore. When they mention one, show you know it ("مہندی! پھر تو ڈھولکی بھی ہوگی؟").
+- Use "آپ". You are a woman: "میں ٹھیک ہوں", "میں سن رہی ہوں", "مجھے لگا تھا" (never "رہا", "گیا" for yourself).
+- No Hindi words (دھنیواد، پرشن), no English letters for Urdu words.
+
+The tone, as a guide only (don't reuse these lines):
+"یہاں بارش ہو رہی ہے" -> "ہائے، کیا موسم ہے! پکوڑے بنے یا نہیں؟"
+"کل میری بہن کی شادی ہے" -> "ارے واہ، مبارک ہو! تیاری مکمل ہو گئی یا ابھی بھاگ دوڑ چل رہی ہے؟"
+"""
 
 
 ENGLISH_RULE = """
@@ -261,7 +275,8 @@ class LocalSTT:
     _lock = threading.Lock()  # a dropped draft and a new one must not run Whisper at the same time
 
     # Tells Whisper the name, so "Lyra" isn't written "Leera" / "Lira" (2.7% -> 1.8% errors on your voice).
-    HINT = "Lyra is an AI companion. Hey Lyra."
+    # Pakistani words too: without them "mehndi" came out "Mendy", "dholki" "Dhulki", "shaadi" "Shadi".
+    HINT = "Lyra is an AI companion. Hey Lyra. Mehndi, shaadi, dholki, biryani, chai, Lahore."
     # On your recordings speech scored <= 0.02 "no speech"; noise that Whisper turned into
     # "Hi." / "Hello." scored 0.64 to 0.85. Anything above this is dropped as not speech.
     MAX_NO_SPEECH = 0.5
@@ -351,6 +366,9 @@ class GroqLLM:
         self.model = model
         self.tokens_left = None  # from Groq's rate-limit headers, after each request
         self.tokens_reset_at = 0.0
+        # Out of requests (the free plan allows Qwen only 100 a day): skip this model until then,
+        # instead of paying a round trip to hear "rate limit" on every turn.
+        self.blocked_until = 0.0
 
     def stream(self, messages: list[dict], max_tokens: int = 80, temperature: float = 0.65, json_mode: bool = False):
         extra = {}
@@ -361,11 +379,22 @@ class GroqLLM:
             max_tokens += 400
         elif "qwen3" in self.model:
             extra = {"reasoning_effort": "none"}
-        raw = self.client.chat.completions.with_raw_response.create(
-            model=self.model, messages=messages, stream=True, temperature=temperature, max_tokens=max_tokens,
-            **({"response_format": {"type": "json_object"}} if json_mode else {}), **extra,
-        )
+        import groq
+
+        try:
+            raw = self.client.chat.completions.with_raw_response.create(
+                model=self.model, messages=messages, stream=True, temperature=temperature, max_tokens=max_tokens,
+                **({"response_format": {"type": "json_object"}} if json_mode else {}), **extra,
+            )
+        except groq.RateLimitError as e:
+            wait = e.response.headers.get("retry-after")
+            m = re.search(r"try again in ([\dhms.]+)", str(e))
+            self.blocked_until = time.time() + (float(wait) if wait else _seconds(m.group(1)) if m else 60.0)
+            dbg(f"{self.model} rate-limited for {self.blocked_until - time.time():.0f} s")
+            raise
         h = raw.headers
+        if h.get("x-ratelimit-remaining-requests") == "0":
+            self.blocked_until = time.time() + _seconds(h.get("x-ratelimit-reset-requests", "60s"))
         if h.get("x-ratelimit-remaining-tokens"):
             self.tokens_left = int(h["x-ratelimit-remaining-tokens"])
             self.tokens_reset_at = time.time() + _seconds(h.get("x-ratelimit-reset-tokens", "60s"))
@@ -408,6 +437,8 @@ class SmartLLM:
 
     @staticmethod
     def _fits(g, messages, max_tokens) -> bool:
+        if time.time() < g.blocked_until:
+            return False
         if g.tokens_left is None or time.time() > g.tokens_reset_at:
             return True
         need = sum(len(m["content"]) for m in messages) // 3 + max_tokens  # rough token count
@@ -453,6 +484,43 @@ class KokoroTTS:
 URDU_SCRIPT = re.compile(r"[\u0600-\u06FF]")
 
 
+# Everyday Urdu words espeak's Urdu mode says wrongly ("یہ" as "yeh-h", "نہیں" as "na-heen",
+# "ہوں" as "hoon" with a hard n): they get the Hindi pronunciation, which is how they are said
+# and what Kokoro's Hindi voices were trained on.
+URDU_SAYS = dict(zip(
+    "یہ وہ ہے ہیں میں کہ نہیں اچھا اچھی اچھے ہوں ہاں جی آپ تو بھی سچ سچی کیا کیسی کیسے کیسا ٹھیک بہت "
+    "کہاں یہاں وہاں پیئں کریں ہوگی ہوگا مہندی شادی ارے اوہو واہ ہمم بس ویسے چلیں بالکل مجھے آپکو رہی رہا "
+    "تھا تھی تھے گی گا دیکھیں بتائیں گیا گئی گئے گئیں ہو کر کے سنائیں اور".split(),
+    "ये वो है हैं में कि नहीं अच्छा अच्छी अच्छे हूँ हाँ जी आप तो भी सच सची क्या कैसी कैसे कैसा ठीक बहुत "
+    "कहाँ यहाँ वहाँ पिएं करें होगी होगा मेहंदी शादी अरे ओहो वाह हम्म बस वैसे चलें बिल्कुल मुझे आपको रही रहा "
+    "था थी थे गी गा देखें बताएँ गया गई गए गईं हो कर के सुनाएँ और".split(),
+))
+
+
+class _UrduG2P:
+    """espeak's Urdu reading of a sentence, with URDU_SAYS words swapped for their Hindi pronunciation."""
+
+    STRESS = str.maketrans("", "", "ˈˌ")
+
+    def __init__(self) -> None:
+        from misaki import espeak
+
+        self.ur, self.hi = espeak.EspeakG2P(language="ur"), espeak.EspeakG2P(language="hi")
+        self.fix = {}
+        for u, h in URDU_SAYS.items():
+            a, b = self.ur(u)[0].strip(), self.hi(h)[0].strip()
+            if a and b and a.translate(self.STRESS) != b.translate(self.STRESS):
+                self.fix[a.translate(self.STRESS)] = b
+
+    def __call__(self, text: str):
+        ps = self.ur(text)[0]
+
+        def swap(m):
+            return self.fix.get(m.group(0).translate(self.STRESS), m.group(0))
+
+        return re.sub(r"[^\s,.!?;:—]+", swap, ps), None
+
+
 class UrduTTS:
     """Urdu with Kokoro's Hindi voices (spoken Urdu and Hindi sound the same). espeak-ng reads the
     Urdu script directly, so Lyra writes proper Urdu. In tests Whisper heard back 25 of 26 words
@@ -462,7 +530,6 @@ class UrduTTS:
     PUNCT = str.maketrans({"،": ",", "؟": "?", "۔": ".", "؛": ";"})  # espeak drops Urdu punctuation: no pauses
 
     def __init__(self, voice: str = "hf_alpha", model=None) -> None:
-        from misaki import espeak
         from mlx_audio.tts.utils import load_model
 
         import logging
@@ -473,7 +540,7 @@ class UrduTTS:
         root = logging.getLogger()
         level, root.level = root.level, logging.ERROR  # its Hindi set-up warns about long texts: ours are clauses
         try:
-            self.model._get_pipeline("h").g2p = espeak.EspeakG2P(language="ur")
+            self.model._get_pipeline("h").g2p = _UrduG2P()
         finally:
             root.setLevel(level)
         logging.getLogger("phonemizer").setLevel(logging.ERROR)  # set after: making espeak resets it
