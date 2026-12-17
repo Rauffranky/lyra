@@ -1,0 +1,20 @@
+# Secrets: your Groq key lives here
+.env
+
+# Personal data: stays on your Mac
+# - what Lyra learned about you, your voiceprint, conversation logs
+memory/
+# - your voice recordings (record_samples.py)
+samples/*.wav
+# - benchmark runs, with transcripts of your speech
+results/
+
+# Generated
+# - sample clips from bench_voices.py / bench_urdu.py
+voices/*.wav
+# - cached voice openers, rebuilt on first run
+voices/*.npz
+*.log
+.venv/
+__pycache__/
+.DS_Store

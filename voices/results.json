@@ -1,0 +1,62 @@
+{
+  "kokoro_heart (current)": {
+    "repo": "mlx-community/Kokoro-82M-bf16",
+    "voice": "af_heart",
+    "load_s": 601.1,
+    "short_clause_ms": 130,
+    "speed_x": 12.85,
+    "file": "voices/kokoro_heart.wav"
+  },
+  "kokoro_bella": {
+    "repo": "mlx-community/Kokoro-82M-bf16",
+    "voice": "af_bella",
+    "load_s": 0.8,
+    "short_clause_ms": 135,
+    "speed_x": 12.92,
+    "file": "voices/kokoro_bella.wav"
+  },
+  "kokoro_michael (male)": {
+    "repo": "mlx-community/Kokoro-82M-bf16",
+    "voice": "am_michael",
+    "load_s": 0.8,
+    "short_clause_ms": 120,
+    "speed_x": 15.42,
+    "file": "voices/kokoro_michael.wav"
+  },
+  "pocket_alba": {
+    "repo": "mlx-community/pocket-tts",
+    "voice": "alba",
+    "load_s": 40.9,
+    "short_clause_ms": 275,
+    "speed_x": 7.32,
+    "file": "voices/pocket_alba.wav"
+  },
+  "pocket_marius (male)": {
+    "repo": "mlx-community/pocket-tts",
+    "voice": "marius",
+    "load_s": 0.7,
+    "short_clause_ms": 166,
+    "speed_x": 8.07,
+    "file": "voices/pocket_marius.wav"
+  },
+  "chatterbox_turbo": {
+    "repo": "mlx-community/chatterbox-turbo-8bit",
+    "voice": "",
+    "load_s": 184.9,
+    "short_clause_ms": 687,
+    "speed_x": 2.71,
+    "file": "voices/chatterbox_turbo.wav"
+  },
+  "qwen3_tts": {
+    "repo": "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
+    "voice": "serena",
+    "load_s": 289.0,
+    "short_clause_ms": 860,
+    "speed_x": 2.19,
+    "file": "voices/qwen3_tts.wav"
+  },
+  "sesame_csm": {
+    "repo": "mlx-community/csm-1b-8bit",
+    "error": "GatedRepoError: 401 Client Error. (Request ID: Root=1-6b145791-5a479e402dd2315f6dd3aae8;30c08e91-eb6c-43d7-8689-99f437c887d9)\n\nCannot access gated repo for url https://huggingface.co/sesame/csm-1b/resolve/main/prompts/conversational_a.wav.\nAccess to model sesame/csm-1b is restricted. You must have a"
+  }
+}

@@ -1,0 +1,13 @@
+# Python 3.12, Apple Silicon Mac (MLX). Also needs Ollama for the local backup brain.
+mlx-whisper
+mlx-audio
+misaki[en]
+phonemizer-fork
+espeakng-loader
+sounddevice
+soundfile
+numpy
+scipy
+httpx
+groq
+livekit

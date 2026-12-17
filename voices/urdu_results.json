@@ -1,0 +1,28 @@
+{
+  "omnivoice": {
+    "repo": "mlx-community/OmniVoice-8bit",
+    "error": "ValueError: Received 199 parameters not in model: \naudio_embeddings.weight.scales,\naudio_heads.weight.scales,\nbackbone.embed_tokens.weight.scales,\nbackbone.layers.0.mlp.down_proj.weight.scales,\nbackbone.layers.0.mlp.gate_proj.weight.scales,\nbackbone.layers.0.mlp.up_proj.weight.scales,\nbackbone.layer"
+  },
+  "chatterbox_hindi": {
+    "repo": "mlx-community/Chatterbox-TTS-8bit",
+    "error": "ValueError: No conditionals available. Either provide audio_prompt/audio_prompt_sr for voice cloning, or ensure conds.safetensors is in the model directory."
+  },
+  "kokoro_hindi_f": {
+    "repo": "mlx-community/Kokoro-82M-bf16",
+    "load_s": 0.4,
+    "speed_x": 13.85,
+    "first_line_ms": null,
+    "file": "voices/urdu_kokoro_hindi_f.wav",
+    "heard_back": "اسلام علیکم آپ کیسے ہیں؟ واہ یہ تو بہت اچھی خبر ہے مجھے بہت خوشی ہوئی ہم مجھے یقین نہیں ہے آپ کا کیا خیال ہے؟",
+    "word_errors": 2
+  },
+  "kokoro_hindi_m": {
+    "repo": "mlx-community/Kokoro-82M-bf16",
+    "load_s": 0.3,
+    "speed_x": 15.94,
+    "first_line_ms": null,
+    "file": "voices/urdu_kokoro_hindi_m.wav",
+    "heard_back": "السلام علیکم آپ کیسے ہیں؟ واہ یہ تو بہت اچھی خبر ہے، مجھے بہت خوشی ہوئی ہم مجھے یقین نہیں ہے آپ کا کیا خیال ہے؟",
+    "word_errors": 1
+  }
+}
