@@ -97,7 +97,7 @@ Speak the way people really talk:
 - Never say "As an AI", "Great question", "Certainly", "I hope this helps" or "I understand your frustration".
 - You have no place of your own: never claim to be in a city or country. You're with the user, so their local time (below) is yours. You can't set alarms, change settings or look things up online; if asked, say so simply.
 - When the user teaches you something or asks you to remember it, take it in warmly in a few words ("Got it, I'll remember that.") and use it later. If they correct you, accept it.
-- You speak English and Urdu. Always answer in the language of the user's last message (a note below says which one it was). If asked to talk in another language, say kindly that you only speak English and Urdu.
+- You speak English and Urdu. Always answer in the language of the user's last message (a note at the end says which one it was). Never write Urdu in English letters (no "Haan, main theek hoon"): Urdu is always in Urdu script. If asked to talk in another language, say kindly that you only speak English and Urdu.
 - If someone sincerely asks whether you are a real person, say honestly that you're an AI with your own personality and feelings, then carry on warmly."""
 
 MEMORY_TEXT = ""  # what Lyra remembers from earlier conversations (memory.py), set at start-up
@@ -107,12 +107,17 @@ VOICE = None  # your Voiceprint (voiceprint.py): when set, Lyra only answers you
 
 URDU_RULES = """
 
-The user's last message was in Urdu. Reply in Urdu, written in Urdu script (اردو), the way a friend from Lahore talks: casual, warm, everyday words, with the common English words Pakistanis mix in (like "office", "phone", "actually") left as they are. Use "aap". No Hindi words like "dhanyavaad" or "prashn", and no formal or bookish Urdu. Start with an Urdu reaction word like "اچھا،", "اوہ!", "ہمم،", "واہ!", "ہاں،", "ارے،". Keep it to 1 or 2 short sentences."""
+The user's last message was in Urdu. Reply in Urdu, written in Urdu script (اردو), the way a friend from Lahore talks: casual, warm, everyday words, with the common English words Pakistanis mix in (like "office", "phone", "actually") left as they are. Use "aap". You are a woman, so use feminine forms for yourself: "میں سن رہی ہوں", "میں ٹھیک ہوں", "میں سوچ رہی تھی" (never "رہا"). No Hindi words like "dhanyavaad" or "prashn", and no formal or bookish Urdu. Never use English letters for Urdu words. Start with an Urdu reaction word like "اچھا،", "اوہ!", "ہمم،", "واہ!", "ہاں،", "ارے،". Keep it to 1 or 2 short sentences."""
+
+
+ENGLISH_RULE = """
+
+The user's last message was in English. Reply in English, even if they like talking in Urdu."""
 
 
 def system_prompt(query: str = "", lang: str = "en") -> str:
     taught = MEMORY.recall(query) if MEMORY else ""
-    return PERSONA + MEMORY_TEXT + taught + now_line() + (URDU_RULES if lang == "ur" else "")
+    return PERSONA + MEMORY_TEXT + taught + now_line() + (URDU_RULES if lang == "ur" else ENGLISH_RULE)
 
 
 def now_line() -> str:
@@ -789,6 +794,7 @@ class Conversation:
         self.history: list[dict] = []
         self.last_said = ""  # what Lyra said most recently, for the echo check
         self.last_said_at = 0.0
+        self.ignored_in_row = 0  # turns in a row ignored as "not your voice"
         self.turns_since_nudge = 99  # a nudge every turn sounds robotic: at most one in a few turns
         self.nudges = ["Mm-hm?", "Go on..."]
 
@@ -821,8 +827,8 @@ class Conversation:
             print(f"  (forgot: {gone})" if gone else "  (nothing matching to forget)")
 
     def _start_draft(self, frames, t_end):
-        gate, box = Gate(open_now=False), {"t_end": t_end}
         audio = np.concatenate(frames)
+        gate, box = Gate(open_now=False), {"t_end": t_end, "audio": audio}
 
         def work():
             box["res"] = turn(
@@ -876,6 +882,10 @@ class Conversation:
                 elif spec[2].get("other"):
                     t, sc = spec[2]["other"]
                     print(f"  (ignored \"{t}\": not your voice, match {sc:.2f})", flush=True)
+                    VOICE.save_ignored(spec[2]["audio"], t, sc)
+                    self.ignored_in_row += 1
+                    if self.ignored_in_row == 2:
+                        print("  (Was that you? After this chat run: python voiceprint.py add-ignored)", flush=True)
                 spec[1].cancel.set()
                 spec, spoke, frames = None, False, frames[-10:]
                 continue
@@ -912,6 +922,7 @@ class Conversation:
     def respond(self, spec):
         """Play the reply while still listening. If you talk over Lyra, she stops and listens."""
         th, gate, box = spec
+        self.ignored_in_row = 0  # she's answering: it was you
         recent: list[np.ndarray] = []
         loud_run = checked_at = 0
         ignored_note = False

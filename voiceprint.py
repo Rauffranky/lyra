@@ -6,9 +6,14 @@ voiceprint is the average of those numbers over your recordings. Each time someo
 compares their voice with yours (cosine similarity, 1.0 = identical) and ignores the turn if it
 isn't you. Everything runs and stays on this Mac (memory/voiceprint.npy).
 
-    python voiceprint.py enroll          # build it from samples/*.wav (record_samples.py made them)
-    python voiceprint.py enroll --record # record 30 s of you talking now, add it, then build
+    python voiceprint.py enroll --live   # talk for 45 s through Lyra's own mic path (best), then build
+    python voiceprint.py enroll          # rebuild from what's in samples/
+    python voiceprint.py add-ignored     # Lyra ignored you? Review the clips she ignored, add yours
     python voiceprint.py test            # how well it separates you from other voices
+
+Enroll through the live path: Lyra hears you after echo cancelling and noise suppression, which
+change how a voice looks to the model. Clean recordings alone (record_samples.py) scored as low as
+0.09 live, so recordings made with --live count for most of the voiceprint.
 """
 
 from __future__ import annotations
@@ -18,21 +23,26 @@ import json
 import os
 import socket
 import sys
+import time
 
 import numpy as np
 import soundfile as sf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRINT_PATH = os.path.join(HERE, "memory", "voiceprint.npy")
+IGNORED = os.path.join(HERE, "memory", "ignored")  # the last clips Lyra ignored, to review
+SAMPLES = os.path.join(HERE, "samples")
+LIVE_WEIGHT = 0.7  # share of the voiceprint from live-path recordings, when there are any
 REPO = "aufklarer/SpeechBrain-ECAPA-VoxCeleb-20M-MLX"
 SR = 16_000
 
-# Thresholds from tests (Dec 2026): your sentences scored 0.64-0.91 (also through the live mic's
-# echo cancelling); 7 macOS voices, 7 AI voices and a LibriSpeech reader all scored 0.21 or less.
-# Very short speech ("Yeah.") carries less voice: your 1-second clips scored 0.15-0.9 (91% >= 0.25),
-# so short turns get a lower bar. A short word from someone else may still get through.
-MATCH = 0.45
-MATCH_SHORT = 0.25
+# Thresholds from tests (18 Dec 2026), on clips run through the live mic path (echo cancelling and
+# noise suppression), with and without fan noise added:
+#   you, full sentences: 0.43-0.9      other voices (7 macOS, 7 AI, a LibriSpeech reader): 0.26 or less
+#   you, 1-second clips: 90% >= 0.17-0.38 (noisy-clean)    other voices, 1-second clips: 0.30 or less
+# Live, recordings made with --live raise your scores further.
+MATCH = 0.35
+MATCH_SHORT = 0.28
 SHORT_S = 1.5
 
 
@@ -62,7 +72,8 @@ class Voiceprint:
     def embed(self, audio: np.ndarray) -> np.ndarray:
         import mlx.core as mx
 
-        e = np.asarray(self.model.encode(mx.array(_speech_only(audio)), SR), dtype=np.float32).reshape(-1)
+        # The whole clip, untrimmed: trimming quiet parts cost up to 0.2 of your score in tests.
+        e = np.asarray(self.model.encode(mx.array(np.asarray(audio, dtype=np.float32)), SR), dtype=np.float32).reshape(-1)
         return e / (np.linalg.norm(e) + 1e-9)
 
     def score(self, audio: np.ndarray) -> float:
@@ -76,24 +87,53 @@ class Voiceprint:
         speech_s = _speech_only(audio).size / SR
         return s >= (MATCH if speech_s >= SHORT_S else MATCH_SHORT), s
 
-    def enroll(self, clips: list[np.ndarray]) -> None:
-        embs = np.stack([self.embed(c) for c in clips])
-        p = embs.mean(axis=0)
+    def enroll(self, clean: list[np.ndarray], live: list[np.ndarray]) -> int:
+        """Average the voice of every 3-second piece; live-path pieces count for LIVE_WEIGHT."""
+        groups = [[self.embed(c) for a in clips for c in _pieces(a)] for clips in (clean, live)]
+        means = [np.mean(g, axis=0) / np.linalg.norm(np.mean(g, axis=0)) if g else None for g in groups]
+        if means[0] is None and means[1] is None:
+            raise SystemExit("No recordings of you yet: run python voiceprint.py enroll --live")
+        if means[1] is None or means[0] is None:
+            p = means[1] if means[0] is None else means[0]
+        else:
+            p = (1 - LIVE_WEIGHT) * means[0] + LIVE_WEIGHT * means[1]
         self.print = p / np.linalg.norm(p)
         os.makedirs(os.path.dirname(PRINT_PATH), exist_ok=True)
         np.save(PRINT_PATH, self.print)
+        return sum(len(g) for g in groups)
+
+    def save_ignored(self, audio: np.ndarray, text: str, score: float, keep: int = 30) -> None:
+        """Keep the clips Lyra ignored (on this Mac only), so `add-ignored` can add yours."""
+        os.makedirs(IGNORED, exist_ok=True)
+        stem = os.path.join(IGNORED, time.strftime("%Y%m%d_%H%M%S") + f"_{int(time.time() * 1000) % 1000:03d}")
+        sf.write(stem + ".wav", np.asarray(audio, dtype=np.float32), SR, subtype="PCM_16")
+        json.dump({"text": text, "score": round(score, 2)}, open(stem + ".json", "w"), ensure_ascii=False)
+        for old in sorted(glob.glob(os.path.join(IGNORED, "*.wav")))[:-keep]:
+            for f in (old, old[:-4] + ".json"):
+                if os.path.exists(f):
+                    os.remove(f)
 
 
 def _speech_only(audio: np.ndarray, block: int = 480) -> np.ndarray:
-    """Drop silent stretches so the voiceprint describes the voice, not the room."""
+    """Drop silent stretches (anything near the room's noise floor). Used to measure how much
+    speech a clip has and to cut long recordings into pieces, not before embedding."""
     a = np.asarray(audio, dtype=np.float32).reshape(-1)
     n = a.size // block
     if n < 4:
         return a
     frames = a[: n * block].reshape(n, block)
     level = np.sqrt((frames**2).mean(axis=1))
-    keep = level > max(0.003, np.percentile(level, 30) * 2)
+    keep = level > max(0.002, np.percentile(level, 10) * 3)
     return frames[keep].reshape(-1) if keep.sum() >= 4 else a
+
+
+def _pieces(audio: np.ndarray, seconds: float = 3.0) -> list[np.ndarray]:
+    """Speech cut into ~3 s pieces, so a long recording counts as many samples, not one."""
+    sp = _speech_only(audio)
+    n = int(seconds * SR)
+    if sp.size < n * 1.5:
+        return [sp] if sp.size >= SR else []
+    return [sp[i:i + n] for i in range(0, sp.size - n // 2, n)]
 
 
 def _load(path: str) -> np.ndarray:
@@ -106,41 +146,103 @@ def _load(path: str) -> np.ndarray:
     return a
 
 
-def _record(seconds: int = 30) -> np.ndarray:
-    import sounddevice as sd
+def _record_live(seconds: int = 45) -> str:
+    """Record you through Lyra's own audio path (echo cancelling + noise suppression)."""
+    from audio_engine import AudioEngine
 
-    print(f"Talk normally for {seconds} seconds (anything: your day, your work)...", flush=True)
-    a = sd.rec(int(seconds * SR), samplerate=SR, channels=1, dtype="float32")
-    sd.wait()
-    path = os.path.join(HERE, "samples", f"voice_{len(glob.glob(os.path.join(HERE, 'samples', 'voice_*.wav'))) + 1:02d}.wav")
-    sf.write(path, a[:, 0], SR, subtype="PCM_16")
-    print(f"Saved {path}")
-    return a[:, 0]
+    engine = AudioEngine()
+    try:
+        time.sleep(1.0)
+        while not engine.mic_q.empty():
+            engine.mic_q.get()  # drop the start-up second
+        print(f"\nTalk for {seconds} seconds, the way you talk to Lyra: in English AND in Urdu, sitting where"
+              " you usually sit. Anything is fine (your day, your work). Starting now...", flush=True)
+        parts, got, mark = [], 0, 15
+        while got < seconds * SR:
+            x = engine.mic_q.get()
+            parts.append(x)
+            got += x.size
+            if got >= mark * SR and mark < seconds:
+                print(f"  {seconds - mark} s left...", flush=True)
+                mark += 15
+    finally:
+        engine.close()
+    a = np.concatenate(parts)
+    os.makedirs(SAMPLES, exist_ok=True)
+    path = os.path.join(SAMPLES, f"live_{len(glob.glob(os.path.join(SAMPLES, 'live_*.wav'))) + 1:02d}.wav")
+    sf.write(path, a, SR, subtype="PCM_16")
+    print(f"Done. Saved {os.path.relpath(path, HERE)}", flush=True)
+    return path
+
+
+def _recordings() -> tuple[list[str], list[str]]:
+    """(clean recordings from record_samples.py, recordings made through the live path)"""
+    files = sorted(glob.glob(os.path.join(SAMPLES, "*.wav")))
+    live = [f for f in files if os.path.basename(f).startswith("live_")]
+    return [f for f in files if f not in live], live
+
+
+def _build(vp: "Voiceprint") -> None:
+    clean, live = _recordings()
+    n = vp.enroll([_load(p) for p in clean], [_load(p) for p in live])
+    print(f"Voiceprint saved: {n} pieces of your voice ({len(clean)} clean recordings,"
+          f" {len(live)} live ones). Restart Lyra to use it.")
+
+
+def _add_ignored(vp: "Voiceprint") -> None:
+    clips = sorted(glob.glob(os.path.join(IGNORED, "*.wav")))
+    if not clips:
+        print("Lyra hasn't ignored anything yet.")
+        return
+    print("Clips Lyra ignored as 'not your voice'. Answer y for the ones that were YOU, n for others"
+          " (TV, other people), Enter to skip.\n")
+    added = 0
+    for c in clips:
+        info = json.load(open(c[:-4] + ".json")) if os.path.exists(c[:-4] + ".json") else {}
+        ans = input(f'  "{info.get("text", "?")}" (match {info.get("score", 0):.2f})  you? [y/n] ').strip().lower()
+        if ans == "y":
+            n = len(glob.glob(os.path.join(SAMPLES, "live_*.wav"))) + 1
+            os.replace(c, os.path.join(SAMPLES, f"live_{n:02d}_turn.wav"))
+            added += 1
+        elif ans == "n":
+            os.remove(c)
+        if ans in ("y", "n") and os.path.exists(c[:-4] + ".json"):
+            os.remove(c[:-4] + ".json")
+    if added:
+        _build(vp)
+    else:
+        print("Nothing added.")
 
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "test"
     vp = Voiceprint()
-    mine = sorted(glob.glob(os.path.join(HERE, "samples", "*.wav")))
     if cmd == "enroll":
-        if "--record" in sys.argv:
-            _record()
-            mine = sorted(glob.glob(os.path.join(HERE, "samples", "*.wav")))
-        vp.enroll([_load(p) for p in mine])
-        print(f"Voiceprint saved from {len(mine)} recordings: {PRINT_PATH}")
+        if "--live" in sys.argv:
+            _record_live()
+        _build(vp)
         return
-    # test: leave-one-out scores for you, scores for other voices
-    clips = [_load(p) for p in mine]
-    embs = [vp.embed(c) for c in clips]
-    you = []
-    for i in range(len(embs)):
-        p = np.mean([e for j, e in enumerate(embs) if j != i], axis=0)
-        you.append(float(embs[i] @ (p / np.linalg.norm(p))))
-    print(f"you (each recording vs the others): min {min(you):.2f}  median {np.median(you):.2f}")
+    if cmd == "add-ignored":
+        _add_ignored(vp)
+        return
+    # test: each recording against a voiceprint built without it, then other voices
+    clean, live = _recordings()
+    for name, files in (("clean recordings", clean), ("live recordings", live)):
+        embs = [vp.embed(c) for f in files for c in _pieces(_load(f))]
+        if len(embs) < 2:
+            continue
+        you = []
+        for i in range(len(embs)):
+            p = np.mean([e for j, e in enumerate(embs) if j != i], axis=0)
+            you.append(float(embs[i] @ (p / np.linalg.norm(p))))
+        print(f"you, {name}: min {min(you):.2f}  median {np.median(you):.2f}  ({len(you)} pieces)")
     if vp.print is not None:
-        others = sorted(glob.glob(os.path.join(HERE, "voices", "*.wav")))
-        for p in others:
-            print(f"  {os.path.basename(p):24s} {vp.score(_load(p)):.2f}")
+        if live:
+            s = [vp.score(c) for f in live for c in _pieces(_load(f))]
+            print(f"your live pieces vs the saved voiceprint: min {min(s):.2f}  median {np.median(s):.2f}"
+                  f"  (needs {MATCH})")
+        for p in sorted(glob.glob(os.path.join(HERE, "voices", "*.wav"))):
+            print(f"  other voice {os.path.basename(p):24s} {vp.score(_load(p)):.2f}")
 
 
 if __name__ == "__main__":

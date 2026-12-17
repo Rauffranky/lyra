@@ -81,13 +81,18 @@ Press Ctrl+C to quit; she then saves what she learned (about 3 s).
 ### Make her answer only you (recommended)
 
 ```bash
-.venv/bin/python record_samples.py         # read 12 short sentences aloud (about 2 minutes)
-.venv/bin/python voiceprint.py enroll      # build your voiceprint from them
-.venv/bin/python voiceprint.py test        # optional: see how well it tells you apart
+.venv/bin/python voiceprint.py enroll --live   # talk for 45 s, in every language you'll use with her
+.venv/bin/python voiceprint.py test            # optional: see how well it tells you apart
 ```
 
-Without a voiceprint, Lyra answers anyone. If she sometimes ignores you, add more of your voice with
-`voiceprint.py enroll --record` (30 s of normal talking).
+`--live` records through Lyra's own audio path (echo cancelling and noise suppression), which
+changes how a voice looks to the model. Do it from where you usually sit. Clean recordings from
+`record_samples.py` are used too, but live ones count for 70% of the voiceprint.
+
+Without a voiceprint, Lyra answers anyone. If she ignores you, the terminal says so; after the chat
+run `voiceprint.py add-ignored`. It shows each ignored line: answer `y` for the ones that were you,
+and they are added to your voiceprint. The last 30 ignored clips are kept in `memory/ignored/`,
+on your Mac only.
 
 ## Options
 
@@ -136,22 +141,29 @@ In tests:
 
 | | Score (1.0 = same voice) |
 | --- | --- |
-| The enrolled user's sentences (also after echo cancelling) | 0.64 to 0.91 |
-| 7 macOS voices, 7 AI voices, a LibriSpeech reader | 0.21 or less |
+| The enrolled user's sentences, clean | 0.63 to 0.91 |
+| The same, through echo cancelling with fan noise added | 0.43 and up |
+| 7 macOS voices, 7 AI voices, a LibriSpeech reader | 0.26 or less (1-second clips: 0.30 or less) |
 
-| Check | Threshold | Result |
-| --- | --- | --- |
-| Full sentences | 0.45 | |
-| Short replies | 0.25 | 91% of 1-second clips from the user passed |
-| Interrupting, judged on the first 0.3 s | 0.20 | 95% of the user's clips passed, 1% of other voices |
+| Check | Threshold |
+| --- | --- |
+| Full sentences (1.5 s of speech or more) | 0.35 |
+| Short replies | 0.28 |
+| Interrupting, judged on the first 0.3 s | 0.20 (95% of the user's clips passed, 1% of other voices) |
+
+The whole clip is compared, silences included: trimming quiet parts first cost up to 0.2 of the
+user's score.
 
 ### Urdu
 
 - **Hearing.** Multilingual Whisper first decides between English and Urdu. Whisper often labels
   Urdu as Hindi, so that is counted as Urdu, and the text always comes out in Urdu script. When a
   sentence is too close to call, she stays in the language you were already using.
-- **Replying.** The brain gets Urdu-specific style rules: "aap", everyday words, no Hindi-only
-  words, and English loanwords kept as Pakistanis use them.
+- **Replying.** The brain gets Urdu-specific style rules:
+  - always Urdu script, never Roman Urdu (the English voice can't say it)
+  - feminine forms for herself ("میں سن رہی ہوں")
+  - "aap", everyday words, no Hindi-only words, and English loanwords kept as Pakistanis use them
+  - after English, a note tells her to answer in English, even if your memory says you like Urdu
 - **Speaking.** Kokoro's Hindi voices read the Urdu script directly through espeak-ng's Urdu
   pronunciation, since spoken Urdu and Hindi sound the same. It takes about 0.2 s a sentence. When
   its speech was transcribed back by Whisper, 25 of 26 words were correct. Each clause is routed by
